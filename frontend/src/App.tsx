@@ -1,58 +1,71 @@
 import { useEffect, useMemo, useState } from "react";
-import { fetchFacility, fetchReadings, type Facility, type Reading } from "./api";
+import {
+  fetchDuration,
+  fetchFacility,
+  fetchHeatmap,
+  fetchSeries,
+  type DurationPoint,
+  type Facility,
+  type HeatCell,
+  type SeriesResponse,
+} from "./api";
+import { DurationCurve, EnergyBars, HourDayHeatmap, LoadCurve } from "./charts";
 
-function formatLocal(tsUtc: string, timeZone: string) {
-  return new Intl.DateTimeFormat("en-US", {
-    timeZone,
-    month: "short",
-    day: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  }).format(new Date(tsUtc));
+type Grain = "hour" | "day" | "month";
+
+function windowFor(grain: Grain, historyEnd: string) {
+  const end = new Date(historyEnd);
+  const start = new Date(historyEnd);
+  if (grain === "hour") start.setUTCDate(start.getUTCDate() - 7);
+  if (grain === "day") start.setUTCDate(start.getUTCDate() - 45);
+  if (grain === "month") start.setUTCMonth(start.getUTCMonth() - 6);
+  return { start: start.toISOString(), end: end.toISOString() };
 }
 
 export default function App() {
   const [facility, setFacility] = useState<Facility | null>(null);
   const [meterId, setMeterId] = useState("MTR-MAIN");
-  const [readings, setReadings] = useState<Reading[]>([]);
+  const [grain, setGrain] = useState<Grain>("hour");
+  const [series, setSeries] = useState<SeriesResponse | null>(null);
+  const [heatmap, setHeatmap] = useState<HeatCell[]>([]);
+  const [duration, setDuration] = useState<DurationPoint[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     fetchFacility()
-      .then((data) => {
-        setFacility(data);
-        setError(null);
-      })
+      .then(setFacility)
       .catch((err: Error) => setError(err.message))
       .finally(() => setLoading(false));
   }, []);
 
   useEffect(() => {
     if (!facility) return;
-    const end = facility.history_end_utc;
-    const startDate = new Date(end);
-    startDate.setUTCDate(startDate.getUTCDate() - 2);
-    fetchReadings(meterId, startDate.toISOString(), end)
-      .then((data) => setReadings(data.readings))
+    const range = windowFor(grain, facility.history_end_utc);
+    const heatStart = new Date(facility.history_end_utc);
+    heatStart.setUTCDate(heatStart.getUTCDate() - 14);
+    Promise.all([
+      fetchSeries(meterId, grain, range.start, range.end),
+      fetchHeatmap(meterId, heatStart.toISOString(), facility.history_end_utc),
+      fetchDuration(meterId, range.start, range.end),
+    ])
+      .then(([seriesData, heatData, durationData]) => {
+        setSeries(seriesData);
+        setHeatmap(heatData.cells);
+        setDuration(durationData.points);
+        setError(null);
+      })
       .catch((err: Error) => setError(err.message));
-  }, [facility, meterId]);
+  }, [facility, meterId, grain]);
 
-  const latest = readings.at(-1);
-  const dayEnergy = useMemo(
-    () => readings.slice(-96).reduce((sum, row) => sum + row.energy_kwh, 0),
-    [readings],
+  const incomplete = useMemo(
+    () => series?.points.filter((point) => !point.complete).length ?? 0,
+    [series],
   );
 
-  if (loading) {
-    return <p className="status">Loading the simulated facility register…</p>;
-  }
-  if (error) {
-    return <p className="status error">Could not load the energy desk. {error}</p>;
-  }
-  if (!facility) {
-    return <p className="status">No facility is seeded.</p>;
-  }
+  if (loading) return <p className="status">Loading the simulated facility register…</p>;
+  if (error && !facility) return <p className="status error">Could not load the energy desk. {error}</p>;
+  if (!facility) return <p className="status">No facility is seeded.</p>;
 
   return (
     <div className="desk">
@@ -61,7 +74,7 @@ export default function App() {
           <p className="eyebrow">Simulated interval data · not a live utility feed</p>
           <h1>East Campus Energy Desk</h1>
           <p className="subhead">
-            {facility.name}. Demand is reported in kW. Energy is reported in kWh.
+            {facility.name}. Load is shown as demand in kW. Consumption is shown as energy in kWh.
           </p>
         </div>
         <dl className="mast-meta">
@@ -86,43 +99,72 @@ export default function App() {
           <select value={meterId} onChange={(event) => setMeterId(event.target.value)}>
             {facility.meters.map((meter) => (
               <option key={meter.id} value={meter.id}>
-                {meter.name} ({meter.id})
+                {meter.name}
               </option>
             ))}
           </select>
         </label>
+        <div className="grain" role="group" aria-label="Aggregation grain">
+          {(["hour", "day", "month"] as Grain[]).map((value) => (
+            <button key={value} className={grain === value ? "active" : ""} onClick={() => setGrain(value)}>
+              {value}
+            </button>
+          ))}
+        </div>
       </section>
+
+      {error ? <p className="status error">{error}</p> : null}
 
       <section className="ledger">
         <div>
-          <span>Latest demand</span>
-          <strong>{latest ? `${latest.demand_kw.toFixed(1)} kW` : "—"}</strong>
+          <span>Window energy</span>
+          <strong>{series ? `${series.totals.energy_kwh.toFixed(0)} kWh` : "—"}</strong>
         </div>
         <div>
-          <span>Latest interval energy</span>
-          <strong>{latest ? `${latest.energy_kwh.toFixed(2)} kWh` : "—"}</strong>
+          <span>Average demand</span>
+          <strong>{series?.totals.demand_kw_avg != null ? `${series.totals.demand_kw_avg.toFixed(1)} kW` : "—"}</strong>
         </div>
         <div>
-          <span>Last 24 h energy</span>
-          <strong>{`${dayEnergy.toFixed(1)} kWh`}</strong>
+          <span>Peak interval demand</span>
+          <strong>{series?.totals.demand_kw_peak != null ? `${series.totals.demand_kw_peak.toFixed(1)} kW` : "—"}</strong>
+        </div>
+        <div>
+          <span>Incomplete buckets</span>
+          <strong>{incomplete}</strong>
+        </div>
+      </section>
+
+      {series ? (
+        <p className="recon">
+          Reconciliation: interval {series.reconciliation.interval_kwh.toFixed(1)} kWh · hour{" "}
+          {series.reconciliation.hour_kwh.toFixed(1)} kWh · day {series.reconciliation.day_kwh.toFixed(1)} kWh · month{" "}
+          {series.reconciliation.month_kwh.toFixed(1)} kWh
+        </p>
+      ) : null}
+
+      <section className="panel">
+        <h2>Load curve</h2>
+        <p className="hint">Average demand and peak 15-minute demand for each {grain}. Units: kW.</p>
+        <LoadCurve points={series?.points ?? []} grain={grain} />
+      </section>
+
+      <section className="split">
+        <div className="panel">
+          <h2>Energy by {grain}</h2>
+          <p className="hint">Sum of present interval energy. Units: kWh.</p>
+          <EnergyBars points={series?.points ?? []} grain={grain} />
+        </div>
+        <div className="panel">
+          <h2>Load-duration curve</h2>
+          <p className="hint">Interval demand sorted from highest to lowest. Units: kW.</p>
+          <DurationCurve points={duration} />
         </div>
       </section>
 
       <section className="panel">
-        <h2>Recent 15-minute demand</h2>
-        {readings.length === 0 ? (
-          <p className="status">No readings in this window. Missing intervals are omitted, not zero-filled.</p>
-        ) : (
-          <ol className="spark-list">
-            {readings.slice(-24).map((row) => (
-              <li key={row.ts_utc}>
-                <span>{formatLocal(row.ts_utc, facility.timezone)}</span>
-                <span>{row.demand_kw.toFixed(1)} kW</span>
-                <span>{row.energy_kwh.toFixed(2)} kWh</span>
-              </li>
-            ))}
-          </ol>
-        )}
+        <h2>Hour-by-day heatmap</h2>
+        <p className="hint">Each cell is hourly energy for the last 14 days. Units: kWh.</p>
+        <HourDayHeatmap cells={heatmap} />
       </section>
     </div>
   );

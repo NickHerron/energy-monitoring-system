@@ -22,11 +22,50 @@ export type Facility = {
   units: { demand: string; energy: string; interval_minutes: number };
 };
 
-export type Reading = {
-  meter_id: string;
-  ts_utc: string;
-  demand_kw: number;
+export type SeriesPoint = {
+  bucket_start_local: string;
+  bucket_start_utc: string;
   energy_kwh: number;
+  demand_kw_avg: number;
+  demand_kw_peak: number;
+  interval_count: number;
+  expected_intervals: number;
+  coverage: number;
+  complete: boolean;
+};
+
+export type SeriesResponse = {
+  meter_id: string;
+  grain: string;
+  timezone: string;
+  demand_unit: string;
+  energy_unit: string;
+  totals: {
+    energy_kwh: number;
+    demand_kw_avg: number | null;
+    demand_kw_peak: number | null;
+    interval_count: number;
+  };
+  reconciliation: {
+    interval_kwh: number;
+    hour_kwh: number;
+    day_kwh: number;
+    month_kwh: number;
+  };
+  points: SeriesPoint[];
+};
+
+export type HeatCell = {
+  local_date: string;
+  hour: number;
+  energy_kwh: number;
+  demand_kw_peak: number;
+  complete: boolean;
+};
+
+export type DurationPoint = {
+  exceedance_pct: number;
+  demand_kw: number;
 };
 
 async function getJson<T>(path: string): Promise<T> {
@@ -42,11 +81,23 @@ export function fetchFacility() {
   return getJson<Facility>("/api/facility");
 }
 
-export function fetchReadings(meterId: string, start?: string, end?: string) {
-  const params = new URLSearchParams({ meter_id: meterId, limit: "4000" });
+export function fetchSeries(meterId: string, grain: string, start?: string, end?: string) {
+  const params = new URLSearchParams({ meter_id: meterId, grain });
   if (start) params.set("start", start);
   if (end) params.set("end", end);
-  return getJson<{ readings: Reading[]; demand_unit: string; energy_unit: string }>(
-    `/api/readings?${params.toString()}`,
-  );
+  return getJson<SeriesResponse>(`/api/series?${params.toString()}`);
+}
+
+export function fetchHeatmap(meterId: string, start?: string, end?: string) {
+  const params = new URLSearchParams({ meter_id: meterId });
+  if (start) params.set("start", start);
+  if (end) params.set("end", end);
+  return getJson<{ cells: HeatCell[]; value_unit: string }>(`/api/heatmap?${params.toString()}`);
+}
+
+export function fetchDuration(meterId: string, start?: string, end?: string) {
+  const params = new URLSearchParams({ meter_id: meterId });
+  if (start) params.set("start", start);
+  if (end) params.set("end", end);
+  return getJson<{ points: DurationPoint[]; note: string }>(`/api/duration-curve?${params.toString()}`);
 }

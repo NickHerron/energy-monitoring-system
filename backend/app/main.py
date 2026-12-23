@@ -11,7 +11,9 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.api.deps import get_conn
 from app.config import INTERVAL_MINUTES
 from app.db import connect, init_schema
+from app.domain.aggregation import aggregate_readings, duration_curve, heatmap_hour_by_day, reconcile, totals
 from app.domain.facility import FACILITY
+from app.domain.series import load_readings
 from app.domain.units import interval_energy_kwh
 from app.seed import seed_database
 
@@ -120,6 +122,113 @@ def readings(
         "energy_unit": "kWh",
         "simulated": True,
         "readings": payload,
+    }
+
+
+def _require_meter(conn, meter_id: str) -> None:
+    meter = conn.execute("SELECT id FROM meters WHERE id = ?", (meter_id,)).fetchone()
+    if meter is None:
+        raise HTTPException(status_code=404, detail=f"Unknown meter {meter_id}")
+
+
+def _facility_tz(conn) -> str:
+    row = conn.execute("SELECT timezone FROM facility WHERE id = 1").fetchone()
+    if row is None:
+        raise HTTPException(status_code=503, detail="Facility database is not seeded.")
+    return row["timezone"]
+
+
+def _frame_records(frame) -> list[dict]:
+    records = []
+    for row in frame.itertuples(index=False):
+        records.append(
+            {
+                "bucket_start_local": row.bucket_start_local.isoformat(),
+                "bucket_start_utc": row.bucket_start_utc.isoformat(),
+                "energy_kwh": round(float(row.energy_kwh), 4),
+                "demand_kw_avg": round(float(row.demand_kw_avg), 4),
+                "demand_kw_peak": round(float(row.demand_kw_peak), 4),
+                "interval_count": int(row.interval_count),
+                "expected_intervals": int(row.expected_intervals),
+                "coverage": round(float(row.coverage), 4),
+                "complete": bool(row.complete),
+            }
+        )
+    return records
+
+
+@app.get("/api/series")
+def series(
+    meter_id: str = Query("MTR-MAIN"),
+    grain: str = Query("hour"),
+    start: str | None = None,
+    end: str | None = None,
+    conn=Depends(get_conn),
+) -> dict:
+    if grain not in {"interval", "hour", "day", "month"}:
+        raise HTTPException(status_code=400, detail="grain must be interval, hour, day, or month")
+    _require_meter(conn, meter_id)
+    tz = _facility_tz(conn)
+    facility_row = conn.execute("SELECT history_start_utc, history_end_utc FROM facility WHERE id = 1").fetchone()
+    start_utc = _parse_bound(start, facility_row["history_start_utc"])
+    end_utc = _parse_bound(end, facility_row["history_end_utc"])
+    if start_utc and end_utc and start_utc > end_utc:
+        raise HTTPException(status_code=400, detail="start must be before end")
+    frame = load_readings(conn, meter_id, start_utc, end_utc)
+    aggregated = aggregate_readings(frame, grain, tz)  # type: ignore[arg-type]
+    return {
+        "meter_id": meter_id,
+        "grain": grain,
+        "timezone": tz,
+        "demand_unit": "kW",
+        "energy_unit": "kWh",
+        "simulated": True,
+        "totals": totals(frame),
+        "reconciliation": reconcile(frame, tz),
+        "points": _frame_records(aggregated),
+    }
+
+
+@app.get("/api/heatmap")
+def heatmap(
+    meter_id: str = Query("MTR-MAIN"),
+    start: str | None = None,
+    end: str | None = None,
+    conn=Depends(get_conn),
+) -> dict:
+    _require_meter(conn, meter_id)
+    tz = _facility_tz(conn)
+    facility_row = conn.execute("SELECT history_start_utc, history_end_utc FROM facility WHERE id = 1").fetchone()
+    start_utc = _parse_bound(start, facility_row["history_start_utc"])
+    end_utc = _parse_bound(end, facility_row["history_end_utc"])
+    frame = load_readings(conn, meter_id, start_utc, end_utc)
+    return {
+        "meter_id": meter_id,
+        "timezone": tz,
+        "value_unit": "kWh",
+        "simulated": True,
+        "cells": heatmap_hour_by_day(frame, tz),
+    }
+
+
+@app.get("/api/duration-curve")
+def duration(
+    meter_id: str = Query("MTR-MAIN"),
+    start: str | None = None,
+    end: str | None = None,
+    conn=Depends(get_conn),
+) -> dict:
+    _require_meter(conn, meter_id)
+    facility_row = conn.execute("SELECT history_start_utc, history_end_utc FROM facility WHERE id = 1").fetchone()
+    start_utc = _parse_bound(start, facility_row["history_start_utc"])
+    end_utc = _parse_bound(end, facility_row["history_end_utc"])
+    frame = load_readings(conn, meter_id, start_utc, end_utc)
+    return {
+        "meter_id": meter_id,
+        "demand_unit": "kW",
+        "simulated": True,
+        "points": duration_curve(frame),
+        "note": "Sorted interval demand. Missing intervals are excluded, not treated as 0 kW.",
     }
 
 

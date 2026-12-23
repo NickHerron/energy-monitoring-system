@@ -33,6 +33,7 @@ h2 { margin: 0 0 4px; font-size: 22px; }
 .plain { width: 100%; border-collapse: collapse; font-family: "Segoe UI", sans-serif; font-size: 14px; }
 .plain th, .plain td { text-align: left; padding: 6px 4px; border-bottom: 1px solid #efe6d8; }
 .formula-list { font-family: "Segoe UI", sans-serif; }
+.stack { display: grid; gap: 12px; }
 
 .ledger { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 12px; }
 .ledger div { background: #fffaf2; border-top: 3px solid #0f6e6b; padding: 12px 14px; }

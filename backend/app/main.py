@@ -15,8 +15,9 @@ from app.db import connect, init_schema
 from app.domain.aggregation import aggregate_readings, duration_curve, heatmap_hour_by_day, reconcile, totals
 from app.domain.anomalies import FALSE_ALARM_BOUND, flag_interval_anomalies, flag_overnight_baseload, missing_interval_gaps
 from app.domain.comparison import compare_areas, compare_periods, period_summary
-from app.domain.facility import FACILITY
+from app.domain.facility import IDLE_TARGETS_KW
 from app.domain.peaks import baseload_kw, coincident_contribution, daily_peaks, load_factor, peak_demand
+from app.domain.recommendations import build_recommendations
 from app.domain.savings import WhatIfError, evaluate_shift
 from app.domain.series import load_drivers, load_readings
 from app.domain.tariff import TARIFF, daily_costs, month_cost
@@ -405,6 +406,62 @@ def what_if(body: WhatIfRequest, conn=Depends(get_conn)) -> dict:
     result["month"] = body.month
     result["simulated"] = True
     return result
+
+
+@app.get("/api/recommendations")
+def recommendations(month: str | None = None, conn=Depends(get_conn)) -> dict:
+    tz = _facility_tz(conn)
+    facility_row = conn.execute("SELECT history_start_utc, history_end_utc FROM facility WHERE id = 1").fetchone()
+    frame = load_readings(conn, "MTR-MAIN", facility_row["history_start_utc"], facility_row["history_end_utc"])
+    local = frame["ts_utc"].dt.tz_convert(tz)
+    months = sorted({stamp.strftime("%Y-%m") for stamp in local})
+    selected = month or months[-1]
+    if selected not in months:
+        raise HTTPException(status_code=404, detail=f"No readings for billing month {selected}")
+    start, end = _month_bounds(selected, tz)
+    month_frame = load_readings(conn, "MTR-MAIN", start, end)
+    cost = month_cost(month_frame, tz)
+    demand = {
+        "load_factor": load_factor(month_frame),
+        "peak": peak_demand(month_frame, tz),
+        "baseload": baseload_kw(month_frame, tz),
+    }
+    air_frame = load_readings(conn, "MTR-AIR", start, end)
+    hvac_frame = load_readings(conn, "MTR-HVAC", start, end)
+    air_flags = flag_interval_anomalies(air_frame, "MTR-AIR", tz)
+    hvac_overnight = flag_overnight_baseload(hvac_frame, "MTR-HVAC", tz)
+    what_if = evaluate_shift(month_frame, tz, shift_kw=40.0)
+    items = build_recommendations(
+        {
+            "cost": cost,
+            "demand": demand,
+            "air": {"baseload": baseload_kw(air_frame, tz)},
+            "anomalies": {"overnight_flags": hvac_overnight, "interval_flags": air_flags},
+            "idle_targets_kw": IDLE_TARGETS_KW,
+            "what_if": what_if,
+        }
+    )
+    return {
+        "month": selected,
+        "simulated": True,
+        "recommendations": items,
+        "note": "Each recommendation cites the computed driver. Savings figures are estimates, not guaranteed bill reductions.",
+    }
+
+
+@app.get("/api/formulas")
+def formulas() -> dict:
+    return {
+        "simulated": True,
+        "items": [
+            {"name": "Interval energy", "formula": "kWh = kW × 0.25 h"},
+            {"name": "Load factor", "formula": "load_factor = (energy_kWh / observed_hours) / peak_kW"},
+            {"name": "Baseload", "formula": "10th percentile of 00:00–05:00 local interval demand"},
+            {"name": "Energy cost", "formula": "sum(interval_kWh × period_rate)"},
+            {"name": "Demand cost", "formula": "billing_demand_kW × 16.40"},
+            {"name": "What-if savings", "formula": "baseline_cost − recomputed_cost after the shift"},
+        ],
+    }
 
 
 @app.post("/api/seed")

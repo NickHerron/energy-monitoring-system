@@ -13,9 +13,10 @@ import { DurationCurve, EnergyBars, HourDayHeatmap, LoadCurve } from "./charts";
 import CostView from "./CostView";
 import DemandView from "./DemandView";
 import CompareView from "./CompareView";
+import RecommendView from "./RecommendView";
 
 type Grain = "hour" | "day" | "month";
-type View = "load" | "cost" | "demand" | "compare";
+type View = "load" | "cost" | "demand" | "compare" | "recommend";
 
 function windowFor(grain: Grain, historyEnd: string) {
   const end = new Date(historyEnd);
@@ -111,12 +112,17 @@ export default function App() {
         <button className={view === "compare" ? "active" : ""} onClick={() => setView("compare")}>
           Compare and what-if
         </button>
+        <button className={view === "recommend" ? "active" : ""} onClick={() => setView("recommend")}>
+          Recommendations
+        </button>
       </nav>
 
       {view === "cost" ? (
         <CostView />
       ) : view === "compare" ? (
         <CompareView />
+      ) : view === "recommend" ? (
+        <RecommendView />
       ) : view === "demand" ? (
         <>
           <section className="toolbar">

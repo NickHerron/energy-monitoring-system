@@ -7,6 +7,12 @@ the metric, the value, and the formula or comparison that produced it.
 from __future__ import annotations
 
 
+def _stamp(value: str | None) -> str:
+    if not value:
+        return ""
+    return value.replace("T", " ")[:16]
+
+
 def build_recommendations(snapshot: dict) -> list[dict]:
     items: list[dict] = []
     cost = snapshot["cost"]
@@ -26,7 +32,7 @@ def build_recommendations(snapshot: dict) -> list[dict]:
                 "driver": (
                     f"Demand charge {cost['demand_cost_usd']:.2f} USD is {demand_share:.0%} of "
                     f"{cost['total_cost_usd']:.2f} USD. Billing demand is {cost['billing_demand_kw']:.1f} kW"
-                    + (f" at {peak.get('ts_local')}" if peak.get("ts_local") else "")
+                    + (f" at {_stamp(peak.get('ts_local'))}" if peak.get("ts_local") else "")
                     + "."
                 ),
                 "formula": "demand_cost = billing_demand_kW × 16.40; share = demand_cost / month_cost",
@@ -90,7 +96,7 @@ def build_recommendations(snapshot: dict) -> list[dict]:
                 "id": "air-spike",
                 "title": "Compressed-air interval demand spiked above its slot median",
                 "driver": (
-                    f"At {top['ts_local']}, MTR-AIR read {top['demand_kw']:.1f} kW versus an expected "
+                    f"At {_stamp(top['ts_local'])}, MTR-AIR read {top['demand_kw']:.1f} kW versus an expected "
                     f"{top['expected_kw']:.1f} kW (residual {top['residual_kw']:.1f} kW)."
                 ),
                 "formula": top["rule"],

@@ -107,7 +107,7 @@ export default function CostView() {
           </p>
           {cost.billing_demand_interval ? (
             <p className="hint">
-              Billing demand interval: {cost.billing_demand_interval.ts_local} at{" "}
+              Billing demand interval: {cost.billing_demand_interval.ts_local.replace("T", " ").slice(0, 16)} at{" "}
               {cost.billing_demand_interval.demand_kw.toFixed(1)} kW.
             </p>
           ) : (

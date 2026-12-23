@@ -2,7 +2,7 @@ from datetime import datetime, timezone
 
 import pandas as pd
 
-from app.domain.anomalies import FALSE_ALARM_BOUND, flag_interval_anomalies, flag_overnight_baseload
+from app.domain.anomalies import FALSE_ALARM_BOUND, collapse_interval_flags, flag_interval_anomalies, flag_overnight_baseload
 from app.domain.simulator import simulate
 
 
@@ -50,3 +50,30 @@ def test_overnight_hvac_event_is_flagged():
     flags = flag_overnight_baseload(hvac, "MTR-HVAC", "America/Chicago")
     dates = {item["local_date"] for item in flags}
     assert "2026-10-14" in dates
+
+
+def test_consecutive_interval_flags_collapse_into_one_event():
+    flags = [
+        {
+            "ts_utc": "2026-11-22T14:00:00+00:00",
+            "ts_local": "2026-11-22T08:00:00-06:00",
+            "kind": "spike",
+            "demand_kw": 330.0,
+            "expected_kw": 140.0,
+            "residual_kw": 190.0,
+            "robust_z": 8.0,
+        },
+        {
+            "ts_utc": "2026-11-22T14:15:00+00:00",
+            "ts_local": "2026-11-22T08:15:00-06:00",
+            "kind": "spike",
+            "demand_kw": 340.0,
+            "expected_kw": 140.0,
+            "residual_kw": 200.0,
+            "robust_z": 9.0,
+        },
+    ]
+    events = collapse_interval_flags(flags)
+    assert len(events) == 1
+    assert events[0]["interval_count"] == 2
+    assert events[0]["demand_kw"] == 340.0

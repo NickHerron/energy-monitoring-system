@@ -9,6 +9,7 @@ type CompareResponse = {
     delta: Record<string, number | null>;
   };
   areas: { meter_id: string; name: string; energy_kwh: number; peak_demand_kw: number | null; share_of_submeter_kwh: number | null }[];
+  area_month?: string;
   note: string;
 };
 
@@ -28,6 +29,12 @@ function money(value: number) {
   return value.toLocaleString("en-US", { style: "currency", currency: "USD" });
 }
 
+function formatDelta(value: number | null | undefined, digits: number) {
+  if (value == null) return "—";
+  const sign = value > 0 ? "+" : "";
+  return `${sign}${value.toFixed(digits)}`;
+}
+
 export default function CompareView() {
   const [months, setMonths] = useState<string[]>([]);
   const [left, setLeft] = useState("");
@@ -36,6 +43,7 @@ export default function CompareView() {
   const [whatIf, setWhatIf] = useState<WhatIfResponse | null>(null);
   const [shiftKw, setShiftKw] = useState(40);
   const [error, setError] = useState<string | null>(null);
+  const [whatIfError, setWhatIfError] = useState<string | null>(null);
 
   useEffect(() => {
     fetch("/api/cost")
@@ -62,6 +70,11 @@ export default function CompareView() {
 
   async function runWhatIf(event: FormEvent) {
     event.preventDefault();
+    if (!Number.isFinite(shiftKw) || shiftKw < 1 || shiftKw > 200) {
+      setWhatIf(null);
+      setWhatIfError("Enter a shift between 1 and 200 kW.");
+      return;
+    }
     const response = await fetch("/api/what-if", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -76,9 +89,10 @@ export default function CompareView() {
       }),
     });
     if (!response.ok) {
-      setError(await response.text());
+      setWhatIfError(await response.text());
       return;
     }
+    setWhatIfError(null);
     setWhatIf(await response.json());
   }
 
@@ -124,31 +138,31 @@ export default function CompareView() {
                   <td>Energy</td>
                   <td>{compare.periods.left.energy_kwh?.toFixed(0)} kWh</td>
                   <td>{compare.periods.right.energy_kwh?.toFixed(0)} kWh</td>
-                  <td>{compare.periods.delta.energy_kwh?.toFixed(0)} kWh</td>
+                  <td>{formatDelta(compare.periods.delta.energy_kwh, 0)} kWh</td>
                 </tr>
                 <tr>
                   <td>Peak demand</td>
                   <td>{compare.periods.left.peak_demand_kw?.toFixed(1)} kW</td>
                   <td>{compare.periods.right.peak_demand_kw?.toFixed(1)} kW</td>
-                  <td>{compare.periods.delta.peak_demand_kw?.toFixed(1)} kW</td>
+                  <td>{formatDelta(compare.periods.delta.peak_demand_kw, 1)} kW</td>
                 </tr>
                 <tr>
                   <td>Load factor</td>
                   <td>{compare.periods.left.load_factor?.toFixed(3)}</td>
                   <td>{compare.periods.right.load_factor?.toFixed(3)}</td>
-                  <td>{compare.periods.delta.load_factor?.toFixed(3)}</td>
+                  <td>{formatDelta(compare.periods.delta.load_factor, 3)}</td>
                 </tr>
                 <tr>
                   <td>Intensity</td>
                   <td>{compare.periods.left.kwh_per_unit?.toFixed(2)} kWh/unit</td>
                   <td>{compare.periods.right.kwh_per_unit?.toFixed(2)} kWh/unit</td>
-                  <td>{compare.periods.delta.kwh_per_unit?.toFixed(2)} kWh/unit</td>
+                  <td>{formatDelta(compare.periods.delta.kwh_per_unit, 2)} kWh/unit</td>
                 </tr>
               </tbody>
             </table>
           </section>
           <section className="panel">
-            <h2>Area and asset comparison</h2>
+            <h2>Area and asset comparison{compare.area_month ? ` · ${compare.area_month}` : ""}</h2>
             <table className="plain">
               <thead>
                 <tr>
@@ -181,20 +195,21 @@ export default function CompareView() {
           Default measure: move a stated kW block from weekdays 14:00–16:00 to 05:00–07:00 and recompute NL-TOU-D3 cost.
           The result is an estimate, not a guaranteed bill reduction.
         </p>
-        <form className="toolbar" onSubmit={runWhatIf}>
+        <form className="toolbar" onSubmit={runWhatIf} noValidate>
           <label>
             Shift
             <input
               type="number"
               min={1}
               max={200}
-              value={shiftKw}
+              value={Number.isFinite(shiftKw) ? shiftKw : ""}
               onChange={(event) => setShiftKw(Number(event.target.value))}
             />
             kW
           </label>
           <button type="submit">Recompute cost</button>
         </form>
+        {whatIfError ? <p className="status error">{whatIfError}</p> : null}
         {whatIf ? (
           <div>
             <p>

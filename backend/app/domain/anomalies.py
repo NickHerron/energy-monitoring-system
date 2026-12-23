@@ -83,22 +83,68 @@ def flag_overnight_baseload(frame: pd.DataFrame, meter_id: str, timezone_name: s
     overnight = local[local["ts_local"].dt.hour < 5]
     if overnight.empty:
         return []
-    daily = overnight.groupby(overnight["ts_local"].dt.date)["demand_kw"].median()
-    baseline = float(daily.median())
+    daily = overnight.groupby(overnight["ts_local"].dt.date)["demand_kw"].median().sort_index()
     flags = []
-    for day, value in daily.items():
-        if baseline > 0 and float(value) >= baseline * OVERNIGHT_RATIO and float(value) - baseline >= ABS_FLOOR_KW.get(meter_id, 20.0):
+    days = list(daily.index)
+    for index, day in enumerate(days):
+        # Compare with the previous 21 overnight medians so a winter heating
+        # season is not flagged against a summer baseline.
+        prior = daily.iloc[max(0, index - 21) : index]
+        if len(prior) < 7:
+            continue
+        baseline = float(prior.median())
+        value = float(daily.loc[day])
+        if baseline > 0 and value >= baseline * OVERNIGHT_RATIO and value - baseline >= ABS_FLOOR_KW.get(meter_id, 20.0):
             flags.append(
                 {
                     "meter_id": meter_id,
                     "local_date": str(day),
-                    "overnight_median_kw": float(value),
+                    "overnight_median_kw": value,
                     "baseline_kw": baseline,
                     "kind": "overnight_baseload",
-                    "rule": f"overnight median ≥ {OVERNIGHT_RATIO:.2f} × typical overnight median and at least the meter floor above baseline",
+                    "rule": f"overnight median ≥ {OVERNIGHT_RATIO:.2f} × the prior 21-night median and at least the meter floor above that baseline",
                 }
             )
     return flags
+
+
+def collapse_interval_flags(flags: list[dict], gap_minutes: int = 30) -> list[dict]:
+    """Merge consecutive interval flags of the same kind into one event."""
+    if not flags:
+        return []
+    ordered = sorted(flags, key=lambda item: item["ts_utc"])
+    events: list[dict] = []
+    current = None
+    for flag in ordered:
+        stamp = pd.Timestamp(flag["ts_utc"])
+        if (
+            current
+            and flag["kind"] == current["kind"]
+            and stamp - pd.Timestamp(current["end_utc"]) <= pd.Timedelta(minutes=gap_minutes)
+        ):
+            current["end_utc"] = flag["ts_utc"]
+            current["end_local"] = flag["ts_local"]
+            current["interval_count"] += 1
+            if abs(flag["residual_kw"]) > abs(current["residual_kw"]):
+                current["demand_kw"] = flag["demand_kw"]
+                current["expected_kw"] = flag["expected_kw"]
+                current["residual_kw"] = flag["residual_kw"]
+                current["robust_z"] = flag["robust_z"]
+            continue
+        if current:
+            events.append(current)
+        current = {
+            **flag,
+            "start_utc": flag["ts_utc"],
+            "end_utc": flag["ts_utc"],
+            "start_local": flag["ts_local"],
+            "end_local": flag["ts_local"],
+            "interval_count": 1,
+        }
+    if current:
+        events.append(current)
+    events.sort(key=lambda item: abs(item["residual_kw"]), reverse=True)
+    return events
 
 
 def missing_interval_gaps(frame: pd.DataFrame, start: pd.Timestamp, end: pd.Timestamp) -> list[dict]:

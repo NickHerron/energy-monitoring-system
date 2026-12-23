@@ -13,7 +13,13 @@ from app.api.deps import get_conn
 from app.config import INTERVAL_MINUTES
 from app.db import connect, init_schema
 from app.domain.aggregation import aggregate_readings, duration_curve, heatmap_hour_by_day, reconcile, totals
-from app.domain.anomalies import FALSE_ALARM_BOUND, flag_interval_anomalies, flag_overnight_baseload, missing_interval_gaps
+from app.domain.anomalies import (
+    FALSE_ALARM_BOUND,
+    collapse_interval_flags,
+    flag_interval_anomalies,
+    flag_overnight_baseload,
+    missing_interval_gaps,
+)
 from app.domain.comparison import compare_areas, compare_periods, period_summary
 from app.domain.facility import IDLE_TARGETS_KW
 from app.domain.peaks import baseload_kw, coincident_contribution, daily_peaks, load_factor, peak_demand
@@ -266,7 +272,15 @@ def cost(
     result["daily"] = daily_costs(month_frame, tz)
     result["simulated"] = True
     result["billing_meter"] = "MTR-MAIN"
+    import pandas as pd
+
+    last_local = month_frame["ts_utc"].dt.tz_convert(tz).max()
+    month_end = (pd.Timestamp(f"{selected}-01").tz_localize(tz) + pd.DateOffset(months=1) - pd.Timedelta(days=1)).date()
+    result["partial_month"] = last_local.date().isoformat() < str(month_end)
+    result["coverage_through_local"] = last_local.isoformat()
     result["note"] = "Estimated cost from the documented NL-TOU-D3 schedule. This is not a utility bill."
+    if result["partial_month"]:
+        result["note"] += f" {selected} is a partial month through {last_local.date().isoformat()}."
     return result
 
 
@@ -294,6 +308,7 @@ def demand(
         "load_factor": load_factor(frame),
         "baseload": baseload_kw(frame, tz),
         "daily_peaks": daily_peaks(frame, tz)[-31:],
+        "window": {"start_utc": start_utc, "end_utc": end_utc, "label": "Selected window, defaulting to the full stored history"},
         "units": {"demand": "kW", "energy": "kWh", "load_factor": "dimensionless"},
     }
 
@@ -311,19 +326,22 @@ def anomalies(
     start_utc = _parse_bound(start, facility_row["history_start_utc"])
     end_utc = _parse_bound(end, facility_row["history_end_utc"])
     frame = load_readings(conn, meter_id, start_utc, end_utc)
-    interval_flags = flag_interval_anomalies(frame, meter_id, tz)
+    interval_flags = collapse_interval_flags(flag_interval_anomalies(frame, meter_id, tz))
     overnight = flag_overnight_baseload(frame, meter_id, tz)
     gaps = []
     if start_utc and end_utc:
         gaps = missing_interval_gaps(frame, pd_timestamp(start_utc), pd_timestamp(end_utc))
+        for gap in gaps:
+            gap["start_local"] = pd_timestamp(gap["start_utc"]).tz_convert(tz).isoformat()
+            gap["end_local"] = pd_timestamp(gap["end_utc"]).tz_convert(tz).isoformat()
     return {
         "meter_id": meter_id,
         "simulated": True,
-        "interval_flags": interval_flags[:80],
+        "interval_flags": interval_flags[:40],
         "overnight_flags": overnight,
         "missing_gaps": gaps,
         "false_alarm_bound": FALSE_ALARM_BOUND,
-        "note": "Flags compare each interval with the weekday or weekend slot median. Missing intervals are reported separately and are not treated as 0 kW.",
+        "note": "Flags compare each interval with the weekday or weekend slot median. Consecutive flags are collapsed into events. Missing intervals are reported separately and are not treated as 0 kW.",
     }
 
 
@@ -359,12 +377,12 @@ def compare(
         raise HTTPException(status_code=404, detail="One of the comparison months has no readings")
     left = period_summary(left_frame, load_drivers(conn, left_start, left_end), tz)
     right = period_summary(right_frame, load_drivers(conn, right_start, right_end), tz)
-    facility_row = conn.execute("SELECT history_start_utc, history_end_utc FROM facility WHERE id = 1").fetchone()
     return {
         "simulated": True,
         "periods": compare_periods(left, right, left_month, right_month),
-        "areas": compare_areas(conn, facility_row["history_start_utc"], facility_row["history_end_utc"]),
-        "note": "Intensity uses simulated production units from the same generator. Area shares use submeter kWh.",
+        "areas": compare_areas(conn, right_start, right_end),
+        "area_month": right_month,
+        "note": f"Intensity uses simulated production units from the same generator. Area shares use submeter kWh for {right_month}.",
     }
 
 

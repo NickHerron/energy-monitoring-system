@@ -27,7 +27,7 @@ See `docs/TARIFF.md`.
 - Load factor = (window kWh / observed hours) / peak kW
 - Baseload kW = 10th percentile of interval demand from 00:00 to 05:00 local
 - Interval anomaly: robust z versus the weekday or weekend slot median, with a meter-specific kW floor
-- Overnight anomaly: overnight median at least 1.35× the typical overnight median and above the meter floor
+- Overnight anomaly: overnight median at least 1.35× the prior 21-night median and above the meter floor
 - Documented false-alarm bound on a seeded normal week: 1% of intervals
 
 

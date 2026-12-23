@@ -11,11 +11,15 @@ type DemandResponse = {
   };
   baseload: { baseload_kw: number | null; formula: string; window: string };
   daily_peaks: { local_date: string; demand_kw: number; ts_local: string }[];
+  window?: { label: string; start_utc: string; end_utc: string };
 };
 
 type AnomalyResponse = {
   interval_flags: {
     ts_local: string;
+    start_local?: string;
+    end_local?: string;
+    interval_count?: number;
     demand_kw: number;
     expected_kw: number;
     residual_kw: number;
@@ -23,9 +27,13 @@ type AnomalyResponse = {
     rule: string;
   }[];
   overnight_flags: { local_date: string; overnight_median_kw: number; baseline_kw: number; rule: string }[];
-  missing_gaps: { start_utc: string; end_utc: string; missing_count: number }[];
+  missing_gaps: { start_utc: string; end_utc: string; start_local?: string; end_local?: string; missing_count: number }[];
   note: string;
 };
+
+function formatStamp(value: string) {
+  return value.replace("T", " ").slice(0, 16);
+}
 
 export default function DemandView({ meterId }: { meterId: string }) {
   const [demand, setDemand] = useState<DemandResponse | null>(null);
@@ -56,6 +64,7 @@ export default function DemandView({ meterId }: { meterId: string }) {
 
   return (
     <>
+      <p className="recon">{demand.window?.label ?? "Full stored history"}.</p>
       <section className="ledger">
         <div>
           <span>Peak interval demand</span>
@@ -82,7 +91,7 @@ export default function DemandView({ meterId }: { meterId: string }) {
           <h2>Peak and load factor</h2>
           {demand.peak ? (
             <p>
-              Peak {demand.peak.demand_kw.toFixed(1)} kW at {demand.peak.ts_local} ({demand.peak.period.replace("_", " ")}).
+              Peak {demand.peak.demand_kw.toFixed(1)} kW at {formatStamp(demand.peak.ts_local)} ({demand.peak.period.replace("_", " ")}).
             </p>
           ) : (
             <p>No peak in this window.</p>
@@ -161,7 +170,12 @@ export default function DemandView({ meterId }: { meterId: string }) {
               ))}
               {anomalies.interval_flags.slice(0, 20).map((flag) => (
                 <tr key={flag.ts_local}>
-                  <td>{flag.ts_local.replace("T", " ").slice(0, 16)}</td>
+                  <td>
+                    {(flag.start_local ?? flag.ts_local).replace("T", " ").slice(0, 16)}
+                    {flag.interval_count && flag.interval_count > 1
+                      ? ` → ${(flag.end_local ?? flag.ts_local).slice(11, 16)} (${flag.interval_count} intervals)`
+                      : ""}
+                  </td>
                   <td>{flag.kind}</td>
                   <td>{flag.demand_kw.toFixed(1)} kW</td>
                   <td>{flag.expected_kw.toFixed(1)} kW</td>
@@ -173,7 +187,7 @@ export default function DemandView({ meterId }: { meterId: string }) {
         )}
         {anomalies.missing_gaps.length ? (
           <p className="hint">
-            Missing-interval gaps: {anomalies.missing_gaps.map((gap) => `${gap.missing_count} intervals from ${gap.start_utc}`).join("; ")}
+            Missing-interval gaps: {anomalies.missing_gaps.map((gap) => `${gap.missing_count} intervals from ${(gap.start_local ?? gap.start_utc).replace("T", " ").slice(0, 16)}`).join("; ")}
           </p>
         ) : null}
       </section>

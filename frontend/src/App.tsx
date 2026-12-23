@@ -11,9 +11,10 @@ import {
 } from "./api";
 import { DurationCurve, EnergyBars, HourDayHeatmap, LoadCurve } from "./charts";
 import CostView from "./CostView";
+import DemandView from "./DemandView";
 
 type Grain = "hour" | "day" | "month";
-type View = "load" | "cost";
+type View = "load" | "cost" | "demand";
 
 function windowFor(grain: Grain, historyEnd: string) {
   const end = new Date(historyEnd);
@@ -103,10 +104,29 @@ export default function App() {
         <button className={view === "cost" ? "active" : ""} onClick={() => setView("cost")}>
           Cost
         </button>
+        <button className={view === "demand" ? "active" : ""} onClick={() => setView("demand")}>
+          Demand and anomalies
+        </button>
       </nav>
 
       {view === "cost" ? (
         <CostView />
+      ) : view === "demand" ? (
+        <>
+          <section className="toolbar">
+            <label>
+              Meter
+              <select value={meterId} onChange={(event) => setMeterId(event.target.value)}>
+                {facility.meters.map((meter) => (
+                  <option key={meter.id} value={meter.id}>
+                    {meter.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </section>
+          <DemandView meterId={meterId} />
+        </>
       ) : (
         <>
       <section className="toolbar">

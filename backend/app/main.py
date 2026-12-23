@@ -12,7 +12,9 @@ from app.api.deps import get_conn
 from app.config import INTERVAL_MINUTES
 from app.db import connect, init_schema
 from app.domain.aggregation import aggregate_readings, duration_curve, heatmap_hour_by_day, reconcile, totals
+from app.domain.anomalies import FALSE_ALARM_BOUND, flag_interval_anomalies, flag_overnight_baseload, missing_interval_gaps
 from app.domain.facility import FACILITY
+from app.domain.peaks import baseload_kw, coincident_contribution, daily_peaks, load_factor, peak_demand
 from app.domain.series import load_readings
 from app.domain.tariff import TARIFF, daily_costs, month_cost
 from app.domain.units import interval_energy_kwh
@@ -262,6 +264,69 @@ def cost(
     result["billing_meter"] = "MTR-MAIN"
     result["note"] = "Estimated cost from the documented NL-TOU-D3 schedule. This is not a utility bill."
     return result
+
+
+@app.get("/api/demand")
+def demand(
+    meter_id: str = Query("MTR-MAIN"),
+    start: str | None = None,
+    end: str | None = None,
+    conn=Depends(get_conn),
+) -> dict:
+    _require_meter(conn, meter_id)
+    tz = _facility_tz(conn)
+    facility_row = conn.execute("SELECT history_start_utc, history_end_utc FROM facility WHERE id = 1").fetchone()
+    start_utc = _parse_bound(start, facility_row["history_start_utc"])
+    end_utc = _parse_bound(end, facility_row["history_end_utc"])
+    frame = load_readings(conn, meter_id, start_utc, end_utc)
+    peak = peak_demand(frame, tz)
+    contribution = coincident_contribution(conn, peak["ts_utc"], tz) if peak and meter_id == "MTR-MAIN" else []
+    return {
+        "meter_id": meter_id,
+        "timezone": tz,
+        "simulated": True,
+        "peak": peak,
+        "coincident_submeters": contribution,
+        "load_factor": load_factor(frame),
+        "baseload": baseload_kw(frame, tz),
+        "daily_peaks": daily_peaks(frame, tz)[-31:],
+        "units": {"demand": "kW", "energy": "kWh", "load_factor": "dimensionless"},
+    }
+
+
+@app.get("/api/anomalies")
+def anomalies(
+    meter_id: str = Query("MTR-MAIN"),
+    start: str | None = None,
+    end: str | None = None,
+    conn=Depends(get_conn),
+) -> dict:
+    _require_meter(conn, meter_id)
+    tz = _facility_tz(conn)
+    facility_row = conn.execute("SELECT history_start_utc, history_end_utc FROM facility WHERE id = 1").fetchone()
+    start_utc = _parse_bound(start, facility_row["history_start_utc"])
+    end_utc = _parse_bound(end, facility_row["history_end_utc"])
+    frame = load_readings(conn, meter_id, start_utc, end_utc)
+    interval_flags = flag_interval_anomalies(frame, meter_id, tz)
+    overnight = flag_overnight_baseload(frame, meter_id, tz)
+    gaps = []
+    if start_utc and end_utc:
+        gaps = missing_interval_gaps(frame, pd_timestamp(start_utc), pd_timestamp(end_utc))
+    return {
+        "meter_id": meter_id,
+        "simulated": True,
+        "interval_flags": interval_flags[:80],
+        "overnight_flags": overnight,
+        "missing_gaps": gaps,
+        "false_alarm_bound": FALSE_ALARM_BOUND,
+        "note": "Flags compare each interval with the weekday or weekend slot median. Missing intervals are reported separately and are not treated as 0 kW.",
+    }
+
+
+def pd_timestamp(value: str):
+    import pandas as pd
+
+    return pd.Timestamp(value)
 
 
 @app.post("/api/seed")

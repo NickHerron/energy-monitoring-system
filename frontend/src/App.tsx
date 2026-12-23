@@ -10,8 +10,10 @@ import {
   type SeriesResponse,
 } from "./api";
 import { DurationCurve, EnergyBars, HourDayHeatmap, LoadCurve } from "./charts";
+import CostView from "./CostView";
 
 type Grain = "hour" | "day" | "month";
+type View = "load" | "cost";
 
 function windowFor(grain: Grain, historyEnd: string) {
   const end = new Date(historyEnd);
@@ -26,6 +28,7 @@ export default function App() {
   const [facility, setFacility] = useState<Facility | null>(null);
   const [meterId, setMeterId] = useState("MTR-MAIN");
   const [grain, setGrain] = useState<Grain>("hour");
+  const [view, setView] = useState<View>("load");
   const [series, setSeries] = useState<SeriesResponse | null>(null);
   const [heatmap, setHeatmap] = useState<HeatCell[]>([]);
   const [duration, setDuration] = useState<DurationPoint[]>([]);
@@ -93,6 +96,19 @@ export default function App() {
         </dl>
       </header>
 
+      <nav className="views" aria-label="Energy desk views">
+        <button className={view === "load" ? "active" : ""} onClick={() => setView("load")}>
+          Load
+        </button>
+        <button className={view === "cost" ? "active" : ""} onClick={() => setView("cost")}>
+          Cost
+        </button>
+      </nav>
+
+      {view === "cost" ? (
+        <CostView />
+      ) : (
+        <>
       <section className="toolbar">
         <label>
           Meter
@@ -166,6 +182,8 @@ export default function App() {
         <p className="hint">Each cell is hourly energy for the last 14 days. Units: kWh.</p>
         <HourDayHeatmap cells={heatmap} />
       </section>
+        </>
+      )}
     </div>
   );
 }

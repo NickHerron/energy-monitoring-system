@@ -12,3 +12,12 @@ Demand and energy stay distinct.
 | Coverage | fraction | `present intervals / expected intervals` in the local bucket. |
 
 Hour, day, and month buckets use `America/Chicago`. A spring-forward day has 92 expected intervals. A fall-back day has 100.
+
+## Tariff
+
+See `docs/TARIFF.md`.
+
+- Energy cost = Σ (interval kWh × period rate in $/kWh)
+- Demand cost = billing demand kW × $16.40/kW
+- Month cost = $92.00 + energy cost + demand cost
+

@@ -26,6 +26,12 @@ h2 { margin: 0 0 4px; font-size: 22px; }
 .grain { display: flex; gap: 6px; }
 .grain button { border: 1px solid #cfc4b4; background: #fffaf2; padding: 6px 12px; text-transform: capitalize; cursor: pointer; }
 .grain button.active { background: #1c1915; color: #f3eee4; }
+.views { display: flex; gap: 8px; margin: 18px 0 8px; font-family: "Segoe UI", sans-serif; }
+.views button { border: 0; border-bottom: 2px solid transparent; background: transparent; padding: 6px 2px; cursor: pointer; }
+.views button.active { border-bottom-color: #b85c38; }
+.plain { width: 100%; border-collapse: collapse; font-family: "Segoe UI", sans-serif; font-size: 14px; }
+.plain th, .plain td { text-align: left; padding: 6px 4px; border-bottom: 1px solid #efe6d8; }
+.formula-list { font-family: "Segoe UI", sans-serif; }
 
 .ledger { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 12px; }
 .ledger div { background: #fffaf2; border-top: 3px solid #0f6e6b; padding: 12px 14px; }

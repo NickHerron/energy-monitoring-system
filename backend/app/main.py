@@ -14,6 +14,7 @@ from app.db import connect, init_schema
 from app.domain.aggregation import aggregate_readings, duration_curve, heatmap_hour_by_day, reconcile, totals
 from app.domain.facility import FACILITY
 from app.domain.series import load_readings
+from app.domain.tariff import TARIFF, daily_costs, month_cost
 from app.domain.units import interval_energy_kwh
 from app.seed import seed_database
 
@@ -230,6 +231,37 @@ def duration(
         "points": duration_curve(frame),
         "note": "Sorted interval demand. Missing intervals are excluded, not treated as 0 kW.",
     }
+
+
+@app.get("/api/tariff")
+def tariff() -> dict:
+    return {**TARIFF, "simulated": True, "document": "docs/TARIFF.md"}
+
+
+@app.get("/api/cost")
+def cost(
+    month: str | None = Query(None, description="Local billing month as YYYY-MM"),
+    conn=Depends(get_conn),
+) -> dict:
+    tz = _facility_tz(conn)
+    facility_row = conn.execute("SELECT history_start_utc, history_end_utc FROM facility WHERE id = 1").fetchone()
+    frame = load_readings(conn, "MTR-MAIN", facility_row["history_start_utc"], facility_row["history_end_utc"])
+    if frame.empty:
+        raise HTTPException(status_code=503, detail="No main-meter readings are available.")
+    local = frame["ts_utc"].dt.tz_convert(tz)
+    months = sorted({stamp.strftime("%Y-%m") for stamp in local})
+    selected = month or months[-1]
+    if selected not in months:
+        raise HTTPException(status_code=404, detail=f"No readings for billing month {selected}")
+    month_frame = frame[local.dt.strftime("%Y-%m") == selected]
+    result = month_cost(month_frame, tz)
+    result["month"] = selected
+    result["available_months"] = months
+    result["daily"] = daily_costs(month_frame, tz)
+    result["simulated"] = True
+    result["billing_meter"] = "MTR-MAIN"
+    result["note"] = "Estimated cost from the documented NL-TOU-D3 schedule. This is not a utility bill."
+    return result
 
 
 @app.post("/api/seed")

@@ -101,3 +101,41 @@ export function fetchDuration(meterId: string, start?: string, end?: string) {
   if (end) params.set("end", end);
   return getJson<{ points: DurationPoint[]; note: string }>(`/api/duration-curve?${params.toString()}`);
 }
+
+export type Tariff = {
+  schedule: string;
+  customer_charge_usd: number;
+  demand_rate_usd_per_kw: number;
+  energy_rates_usd_per_kwh: Record<string, number>;
+  on_peak_weekdays: string;
+  shoulder_weekdays: string;
+  off_peak: string;
+  billing_demand: string;
+};
+
+export type CostResponse = {
+  month: string;
+  available_months: string[];
+  energy_kwh: number;
+  energy_cost_usd: number;
+  billing_demand_kw: number | null;
+  demand_cost_usd: number;
+  customer_charge_usd: number;
+  total_cost_usd: number;
+  periods: { period: string; energy_kwh: number; rate_usd_per_kwh: number; energy_cost_usd: number }[];
+  billing_demand_interval: { ts_local: string; demand_kw: number } | null;
+  daily: { local_date: string; energy_kwh: number; energy_cost_usd: number; on_peak_demand_kw: number | null }[];
+  formulas: Record<string, string>;
+  note: string;
+};
+
+export function fetchTariff() {
+  return getJson<Tariff>("/api/tariff");
+}
+
+export function fetchCost(month?: string) {
+  const params = new URLSearchParams();
+  if (month) params.set("month", month);
+  const suffix = params.toString() ? `?${params.toString()}` : "";
+  return getJson<CostResponse>(`/api/cost${suffix}`);
+}

@@ -22,7 +22,8 @@ h2 { margin: 0 0 4px; font-size: 22px; }
 
 .toolbar { display: flex; justify-content: space-between; gap: 16px; margin: 20px 0; font-family: "Segoe UI", sans-serif; flex-wrap: wrap; }
 .toolbar label { display: flex; gap: 10px; align-items: center; }
-.toolbar select { padding: 6px 8px; background: #fffaf2; border: 1px solid #cfc4b4; }
+.toolbar select, .toolbar input { padding: 6px 8px; background: #fffaf2; border: 1px solid #cfc4b4; }
+.toolbar button[type="submit"] { border: 1px solid #1c1915; background: #1c1915; color: #f3eee4; padding: 6px 12px; cursor: pointer; }
 .grain { display: flex; gap: 6px; }
 .grain button { border: 1px solid #cfc4b4; background: #fffaf2; padding: 6px 12px; text-transform: capitalize; cursor: pointer; }
 .grain button.active { background: #1c1915; color: #f3eee4; }

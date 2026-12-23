@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 from typing import Annotated
 
 from fastapi import Depends, FastAPI, HTTPException, Query
+from pydantic import BaseModel, Field
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.deps import get_conn
@@ -13,9 +14,11 @@ from app.config import INTERVAL_MINUTES
 from app.db import connect, init_schema
 from app.domain.aggregation import aggregate_readings, duration_curve, heatmap_hour_by_day, reconcile, totals
 from app.domain.anomalies import FALSE_ALARM_BOUND, flag_interval_anomalies, flag_overnight_baseload, missing_interval_gaps
+from app.domain.comparison import compare_areas, compare_periods, period_summary
 from app.domain.facility import FACILITY
 from app.domain.peaks import baseload_kw, coincident_contribution, daily_peaks, load_factor, peak_demand
-from app.domain.series import load_readings
+from app.domain.savings import WhatIfError, evaluate_shift
+from app.domain.series import load_drivers, load_readings
 from app.domain.tariff import TARIFF, daily_costs, month_cost
 from app.domain.units import interval_energy_kwh
 from app.seed import seed_database
@@ -327,6 +330,81 @@ def pd_timestamp(value: str):
     import pandas as pd
 
     return pd.Timestamp(value)
+
+
+def _month_bounds(month: str, tz: str) -> tuple[str, str]:
+    import pandas as pd
+
+    start_local = pd.Timestamp(f"{month}-01").tz_localize(tz)
+    end_local = start_local + pd.DateOffset(months=1)
+    return start_local.tz_convert("UTC").isoformat(), (end_local - pd.Timedelta(minutes=15)).tz_convert("UTC").isoformat()
+
+
+@app.get("/api/compare")
+def compare(
+    left_month: str = Query(..., description="YYYY-MM"),
+    right_month: str = Query(..., description="YYYY-MM"),
+    conn=Depends(get_conn),
+) -> dict:
+    tz = _facility_tz(conn)
+    try:
+        left_start, left_end = _month_bounds(left_month, tz)
+        right_start, right_end = _month_bounds(right_month, tz)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail="Months must use YYYY-MM") from exc
+    left_frame = load_readings(conn, "MTR-MAIN", left_start, left_end)
+    right_frame = load_readings(conn, "MTR-MAIN", right_start, right_end)
+    if left_frame.empty or right_frame.empty:
+        raise HTTPException(status_code=404, detail="One of the comparison months has no readings")
+    left = period_summary(left_frame, load_drivers(conn, left_start, left_end), tz)
+    right = period_summary(right_frame, load_drivers(conn, right_start, right_end), tz)
+    facility_row = conn.execute("SELECT history_start_utc, history_end_utc FROM facility WHERE id = 1").fetchone()
+    return {
+        "simulated": True,
+        "periods": compare_periods(left, right, left_month, right_month),
+        "areas": compare_areas(conn, facility_row["history_start_utc"], facility_row["history_end_utc"]),
+        "note": "Intensity uses simulated production units from the same generator. Area shares use submeter kWh.",
+    }
+
+
+class WhatIfRequest(BaseModel):
+    month: str
+    shift_kw: float = Field(gt=0, le=500)
+    from_start_hour: float = Field(default=14.0, ge=0, le=23)
+    from_end_hour: float = Field(default=16.0, ge=1, le=24)
+    to_start_hour: float = Field(default=5.0, ge=0, le=23)
+    to_end_hour: float = Field(default=7.0, ge=1, le=24)
+    weekdays_only: bool = True
+    measure: str = "Shift process-oven preheat out of the on-peak window"
+
+
+@app.post("/api/what-if")
+def what_if(body: WhatIfRequest, conn=Depends(get_conn)) -> dict:
+    tz = _facility_tz(conn)
+    try:
+        start, end = _month_bounds(body.month, tz)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail="month must use YYYY-MM") from exc
+    frame = load_readings(conn, "MTR-MAIN", start, end)
+    if frame.empty:
+        raise HTTPException(status_code=404, detail=f"No readings for {body.month}")
+    try:
+        result = evaluate_shift(
+            frame,
+            tz,
+            shift_kw=body.shift_kw,
+            from_start_hour=body.from_start_hour,
+            from_end_hour=body.from_end_hour,
+            to_start_hour=body.to_start_hour,
+            to_end_hour=body.to_end_hour,
+            weekdays_only=body.weekdays_only,
+            measure=body.measure,
+        )
+    except WhatIfError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    result["month"] = body.month
+    result["simulated"] = True
+    return result
 
 
 @app.post("/api/seed")
